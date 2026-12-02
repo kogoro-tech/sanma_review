@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1114">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="麻雀復習">
+  <title>麻雀復習ノート — 何切る・押し引き・鳴き判断</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./js/db.js"></script>
+  <script defer src="./js/image-utils.js"></script>
+  <script defer src="./js/cropper.js"></script>
+  <script defer src="./js/image-stage.js"></script>
+  <script defer src="./js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="app-header-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1 id="app-header-title" class="app-title">クイズ</h1>
+          <p id="app-header-sub" class="app-subtitle">何切る・押し引き・鳴き判断</p>
+        </div>
+      </div>
+      <div class="app-header-badge">Offline PWA</div>
+    </header>
+
+    <main class="app-main">
+      <!-- ==================== 1. クイズ画面 ==================== -->
+      <section id="view-quiz" class="view active" aria-label="クイズ画面">
+        <div class="card compact-card">
+          <div class="quiz-controls-top">
+            <div class="seg-control" id="quiz-order-group" role="group" aria-label="出題順">
+              <button type="button" class="seg-btn active" data-order="weak">苦手優先</button>
+              <button type="button" class="seg-btn" data-order="random">ランダム</button>
+              <button type="button" class="seg-btn" data-order="unanswered">未回答優先</button>
+            </div>
+            <div class="quiz-badges">
+              <span id="quiz-pool-count" class="stat-pill">対象 0問</span>
+              <span id="quiz-session-score" class="stat-pill stat-pill-green">今回 0/0</span>
+            </div>
+          </div>
+          <div id="quiz-category-chips" class="chip-scroll" aria-label="カテゴリ絞り込み"></div>
+        </div>
+
+        <div id="quiz-empty-state" class="card empty-card hidden">
+          <div class="empty-icon" aria-hidden="true">🀄</div>
+          <p id="quiz-empty-msg" class="empty-text">まだ問題が登録されていません。スクショを登録して復習を始めましょう。</p>
+          <button type="button" id="quiz-go-register-btn" class="btn btn-primary">問題を登録する</button>
+        </div>
+
+        <div id="quiz-stage-card" class="card stage-card hidden">
+          <div id="quiz-meta-row" class="quiz-meta-row"></div>
+          <div id="quiz-stage-container"></div>
+
+          <!-- パターンA（牌タップ）回答操作 -->
+          <div id="quiz-pin-actions" class="quiz-answer-area hidden">
+            <p id="quiz-pin-hint" class="helper-text">盤面をタップまたはなぞって赤ピンを置いてください</p>
+            <button type="button" id="quiz-submit-pin-btn" class="btn btn-primary btn-lg" disabled>回答する</button>
+          </div>
+
+          <!-- パターンB（特殊アクション）回答操作 -->
+          <div id="quiz-action-buttons" class="action-answer-grid hidden"></div>
+        </div>
+
+        <!-- 答え合わせカード -->
+        <div id="quiz-result-card" class="card result-card hidden">
+          <div id="quiz-result-banner" class="result-banner">
+            <div>
+              <div id="quiz-result-title" class="result-title"></div>
+              <div id="quiz-result-detail" class="result-detail"></div>
+            </div>
+          </div>
+
+          <button type="button" id="quiz-override-btn" class="btn btn-outline-warning btn-full hidden">
+            判定を正解に変更する（隣牌ズレ救済）
+          </button>
+
+          <div id="quiz-result-categories" class="chip-list"></div>
+
+          <div class="memo-box">
+            <div class="memo-box-label">解説・メモ</div>
+            <p id="quiz-result-memo" class="memo-box-text"></p>
+          </div>
+
+          <div id="quiz-result-stats" class="result-stats-line"></div>
+
+          <button type="button" id="quiz-next-btn" class="btn btn-primary btn-lg">次の問題へ</button>
+        </div>
+      </section>
+
+      <!-- ==================== 2. 問題登録画面 ==================== -->
+      <section id="view-register" class="view hidden" aria-label="問題登録画面">
+        <div id="reg-edit-banner" class="edit-banner hidden">
+          <span>既存の設問を編集中</span>
+          <button type="button" id="reg-cancel-edit-btn" class="btn btn-xs btn-ghost">編集をキャンセル</button>
+        </div>
+
+        <!-- 画像読込＆トリミング -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">1. 画像の読み込み・トリミング</h2>
+            <span class="card-step-badge">最大幅1000px圧縮</span>
+          </div>
+
+          <input type="file" id="reg-file-input" accept="image/*" class="sr-only">
+
+          <div id="reg-upload-area" class="upload-dropzone" role="button" tabindex="0">
+            <div class="upload-icon" aria-hidden="true">🖼</div>
+            <div class="upload-title">アルバムからスクショを選択</div>
+            <div class="upload-desc">タップして画像を選ぶか、ここにドラッグ＆ドロップ</div>
+            <button type="button" id="reg-select-file-btn" class="btn btn-primary">画像を選択する</button>
+          </div>
+
+          <!-- トリミングUI -->
+          <div id="reg-crop-panel" class="hidden">
+            <div class="crop-header-row">
+              <span id="reg-crop-auto-badge" class="badge-auto hidden">余白を自動検出し枠を提案しました</span>
+              <div class="crop-presets">
+                <button type="button" id="reg-crop-preset-auto" class="btn btn-xs btn-secondary">自動提案</button>
+                <button type="button" id="reg-crop-preset-full" class="btn btn-xs btn-secondary">全体</button>
+                <button type="button" id="reg-crop-preset-169" class="btn btn-xs btn-secondary">16:9</button>
+              </div>
+            </div>
+            <div id="reg-cropper-container" class="cropper-wrap"></div>
+            <div class="btn-row">
+              <button type="button" id="reg-change-file-btn-1" class="btn btn-secondary">別の画像</button>
+              <button type="button" id="reg-apply-crop-btn" class="btn btn-primary flex-1">この範囲で切り抜く</button>
+            </div>
+          </div>
+
+          <!-- 切り抜き済みプレビュー -->
+          <div id="reg-cropped-panel" class="hidden">
+            <div class="cropped-preview-row">
+              <img id="reg-cropped-preview" class="cropped-thumb" alt="切り抜き済み画像">
+              <div class="cropped-info">
+                <div class="cropped-status">切り抜き完了</div>
+                <div id="reg-cropped-size" class="helper-text"></div>
+                <div class="btn-row">
+                  <button type="button" id="reg-recrop-btn" class="btn btn-xs btn-secondary">切り抜き直す</button>
+                  <button type="button" id="reg-change-file-btn-2" class="btn btn-xs btn-secondary">画像を変更</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 解答タイプと正解 -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">2. 解答タイプと正解</h2>
+          </div>
+
+          <div class="seg-control full-width" id="reg-type-group" role="group" aria-label="解答タイプ">
+            <button type="button" class="seg-btn active" data-type="pin">牌タップ（座標指定）</button>
+            <button type="button" class="seg-btn" data-type="action">特殊アクション選択</button>
+          </div>
+
+          <!-- パターンA -->
+          <div id="reg-pin-section" class="sub-section">
+            <div id="reg-pin-stage-placeholder" class="placeholder-box">
+              上の「1. 画像の読み込み・トリミング」で画像を切り抜くと、ここに正解ピン（緑）を置けます。
+            </div>
+            <div id="reg-pin-stage-container" class="hidden"></div>
+            <div class="pin-coord-row">
+              <span id="reg-pin-coords" class="helper-text">正解ピン未配置</span>
+              <button type="button" id="reg-clear-pin-btn" class="btn btn-xs btn-ghost hidden">ピンを消す</button>
+            </div>
+            <div class="field-group">
+              <label for="reg-answer-text" class="field-label">正解牌テキスト（任意）</label>
+              <input type="text" id="reg-answer-text" class="text-input" placeholder="例: 4p / 7s / 東（空欄でも登録可）" maxlength="40">
+            </div>
+          </div>
+
+          <!-- パターンB -->
+          <div id="reg-action-section" class="sub-section hidden">
+            <p class="helper-text">正解となるアクションを1つタップして選択してください。</p>
+            <div id="reg-action-options" class="action-config-grid"></div>
+
+            <div class="inline-add-row">
+              <input type="text" id="reg-new-action-input" class="text-input" placeholder="カスタム選択肢を追加（例: ポン）" maxlength="20">
+              <button type="button" id="reg-add-action-btn" class="btn btn-secondary">追加</button>
+            </div>
+            <div id="reg-action-presets" class="chip-list preset-chips"></div>
+          </div>
+        </div>
+
+        <!-- カテゴリタグ -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">3. カテゴリタグ</h2>
+            <span class="helper-text-inline">複数選択可</span>
+          </div>
+          <div id="reg-category-chips" class="chip-list"></div>
+          <div class="inline-add-row">
+            <input type="text" id="reg-new-category-input" class="text-input" placeholder="新しいカテゴリを追加" maxlength="24">
+            <button type="button" id="reg-add-category-btn" class="btn btn-secondary">追加</button>
+          </div>
+        </div>
+
+        <!-- 解説・メモ -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">4. 解説・メモ（任意）</h2>
+          </div>
+          <textarea id="reg-memo-input" class="text-area" rows="4" placeholder="場況、受け入れ枚数、押し引きの理由などをメモ（自分の誤打牌入力は不要です）"></textarea>
+        </div>
+
+        <div class="save-bar">
+          <button type="button" id="reg-reset-btn" class="btn btn-secondary">入力リセット</button>
+          <button type="button" id="reg-save-btn" class="btn btn-primary btn-lg flex-1">問題を登録する</button>
+        </div>
+      </section>
+
+      <!-- ==================== 3. 一覧・管理画面 ==================== -->
+      <section id="view-list" class="view hidden" aria-label="一覧・管理画面">
+        <div class="card compact-card">
+          <div class="list-summary-row">
+            <div>
+              <div class="summary-value"><span id="list-total-count">0</span><span class="summary-unit">問</span></div>
+              <div class="helper-text">全体正解率：<strong id="list-overall-rate">-</strong></div>
+            </div>
+            <div class="backup-btn-group">
+              <button type="button" id="list-export-btn" class="btn btn-xs btn-secondary">JSON出力</button>
+              <button type="button" id="list-import-btn" class="btn btn-xs btn-secondary">JSON読込</button>
+              <input type="file" id="list-import-file" accept=".json,application/json" class="sr-only">
+            </div>
+          </div>
+
+          <div class="search-row">
+            <input type="search" id="list-search-input" class="text-input" placeholder="解説メモ・正解牌・アクションを検索">
+          </div>
+          <div id="list-category-chips" class="chip-scroll"></div>
+        </div>
+
+        <div id="list-empty-state" class="card empty-card hidden">
+          <div class="empty-icon" aria-hidden="true">📂</div>
+          <p class="empty-text">該当する問題がありません。</p>
+          <button type="button" id="list-go-register-btn" class="btn btn-primary">新しい問題を登録</button>
+        </div>
+
+        <div id="list-items" class="problem-list"></div>
+      </section>
+    </main>
+
+    <!-- 下部固定3タブナビゲーションバー（片手操作向け） -->
+    <nav class="bottom-nav" aria-label="メインナビゲーション">
+      <button type="button" class="nav-tab active" data-tab="quiz">
+        <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true">
+          <path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>クイズ</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="register">
+        <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2.1"/>
+          <path d="M12 8v8M8 12h8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+        </svg>
+        <span>登録</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="list">
+        <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true">
+          <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <span>一覧</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 問題詳細モーダル -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+    <div class="modal-backdrop" data-close-modal="detail-modal"></div>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="detail-modal-title" class="modal-title">問題の詳細</h2>
+        <button type="button" id="detail-close-btn" class="btn btn-xs btn-ghost">閉じる</button>
+      </div>
+      <div class="modal-body">
+        <div id="detail-stage-container"></div>
+        <div id="detail-answer-summary" class="detail-answer-box"></div>
+        <div id="detail-categories" class="chip-list"></div>
+        <div class="memo-box">
+          <div class="memo-box-label">解説・メモ</div>
+          <p id="detail-memo" class="memo-box-text"></p>
+        </div>
+        <div id="detail-stats" class="result-stats-line"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="detail-delete-btn" class="btn btn-danger">削除</button>
+        <button type="button" id="detail-edit-btn" class="btn btn-secondary">編集</button>
+        <button type="button" id="detail-solve-btn" class="btn btn-primary flex-1">この問題を解く</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JSONインポート方式選択モーダル -->
+  <div id="import-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+    <div class="modal-backdrop" data-close-modal="import-modal"></div>
+    <div class="modal-sheet modal-sheet-sm">
+      <div class="modal-header">
+        <h2 id="import-modal-title" class="modal-title">JSONデータのインポート</h2>
+        <button type="button" id="import-close-btn" class="btn btn-xs btn-ghost">閉じる</button>
+      </div>
+      <div class="modal-body">
+        <p id="import-summary-text" class="helper-text"></p>
+        <div class="stack-btns">
+          <button type="button" id="import-merge-btn" class="btn btn-primary btn-full">既存データに追加・更新（マージ）</button>
+          <button type="button" id="import-replace-btn" class="btn btn-danger btn-full">既存データを消去して入れ替え</button>
+          <button type="button" id="import-cancel-btn" class="btn btn-secondary btn-full">キャンセル</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 削除確認モーダル -->
+  <div id="delete-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+    <div class="modal-backdrop" data-close-modal="delete-modal"></div>
+    <div class="modal-sheet modal-sheet-sm">
+      <div class="modal-header">
+        <h2 id="delete-modal-title" class="modal-title">問題を削除しますか？</h2>
+        <button type="button" id="delete-close-btn" class="btn btn-xs btn-ghost">閉じる</button>
+      </div>
+      <div class="modal-body">
+        <p class="helper-text">この問題と正答履歴が端末内のデータベースから削除されます。取り消せません。</p>
+        <div class="btn-row">
+          <button type="button" id="delete-cancel-btn" class="btn btn-secondary flex-1">キャンセル</button>
+          <button type="button" id="delete-confirm-btn" class="btn btn-danger flex-1">削除する</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+</body>
+</html>
